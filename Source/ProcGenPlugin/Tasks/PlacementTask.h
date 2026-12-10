@@ -38,8 +38,8 @@ namespace plProcGenInternal
 
     PlacementData* m_pData = nullptr;
 
-    plDynamicArray<PlacementPoint, plAlignedAllocatorWrapper> m_InputPoints;
-    plDynamicArray<PlacementTransform, plAlignedAllocatorWrapper> m_OutputTransforms;
+    plDynamicArray<PlacementPoint> m_InputPoints;
+    plDynamicArray<PlacementTransform> m_OutputTransforms;
     plDynamicArray<float> m_Density;
     plDynamicArray<plUInt32> m_ValidPoints;
 

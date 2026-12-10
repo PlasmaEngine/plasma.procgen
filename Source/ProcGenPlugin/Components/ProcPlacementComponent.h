@@ -59,7 +59,7 @@ private:
 
   plDynamicArray<plComponentHandle> m_ComponentsToUpdate;
 
-  plDynamicArray<plProcGenInternal::PlacementTile, plAlignedAllocatorWrapper> m_ActiveTiles;
+  plDynamicArray<plProcGenInternal::PlacementTile> m_ActiveTiles;
   plDynamicArray<plUInt32> m_FreeTiles;
 
   struct ProcessingTask
@@ -92,7 +92,7 @@ private:
 
   plDynamicArray<SortedProcessingTask> m_SortedProcessingTasks;
 
-  plDynamicArray<plProcGenInternal::PlacementTileDesc, plAlignedAllocatorWrapper> m_NewTiles;
+  plDynamicArray<plProcGenInternal::PlacementTileDesc> m_NewTiles;
   plTaskGroupID m_UpdateTilesTaskGroupID;
 };
 
@@ -159,7 +159,7 @@ private:
     plSimdMat4f m_GlobalToLocalBoxTransform;
   };
 
-  plDynamicArray<Bounds, plAlignedAllocatorWrapper> m_Bounds;
+  plDynamicArray<Bounds> m_Bounds;
 
   struct OutputContext
   {
