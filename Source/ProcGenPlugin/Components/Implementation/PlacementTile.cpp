@@ -132,7 +132,7 @@ void PlacementTile::PreparePlacementData(const plWorld* pWorld, const plPhysicsW
   ref_placementData.m_pPhysicsModule = pPhysicsModule;
   ref_placementData.m_pWorld = pWorld;
   ref_placementData.m_pOutput = m_pOutput;
-  ref_placementData.m_uiTileSeed = plHashingUtils::xxHash32(hashData, sizeof(hashData));
+  ref_placementData.m_uiTileSeed = plHashingUtils::StableHash32(hashData, sizeof(hashData));
   ref_placementData.m_TileBoundingBox = GetBoundingBox();
   ref_placementData.m_GlobalToLocalBoxTransforms = m_Desc.m_GlobalToLocalBoxTransforms;
 
@@ -228,7 +228,7 @@ plUInt32 PlacementTile::PlaceVegetation(plWorld& ref_world, plArrayPtr<const Pla
 
     // Stable per-point seed: the same point keeps its colour when the tile regenerates.
     const plUInt32 hashData[] = {static_cast<plUInt32>(m_Desc.m_iPosX), static_cast<plUInt32>(m_Desc.m_iPosY), objectTransform.m_uiPointIndex};
-    desc.m_uiColorSeed = static_cast<plUInt8>(plHashingUtils::xxHash32(hashData, sizeof(hashData)) & 0xFF);
+    desc.m_uiColorSeed = static_cast<plUInt8>(plHashingUtils::StableHash32(hashData, sizeof(hashData)) & 0xFF);
   }
 
   plUInt32 uiPlaced = 0;
@@ -299,7 +299,7 @@ plUInt32 PlacementTile::PlaceRenderData(plArrayPtr<const PlacementTransform> obj
         uiObjectIndex,
         group.m_uiSubMeshIndex,
       };
-      instance.m_uiRandomSeed = plHashingUtils::xxHash32(hashData, sizeof(hashData));
+      instance.m_uiRandomSeed = plHashingUtils::StableHash32(hashData, sizeof(hashData));
     }
   }
 

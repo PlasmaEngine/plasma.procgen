@@ -125,7 +125,7 @@ void VertexColorTask::Prepare(const plWorld& world, const plMeshBufferResourceDe
     }
   }
 
-  const plUInt32 uiTransformHash = plHashingUtils::xxHash32(&transform, sizeof(plTransform));
+  const plUInt32 uiTransformHash = plHashingUtils::StableHash32(&transform, sizeof(plTransform));
   plProcGenInternal::SetInstanceSeed(uiTransformHash, m_GlobalData);
 }
 
