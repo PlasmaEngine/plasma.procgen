@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/World/World.h>
+#include <Foundation/Threading/JobSystem.h>
+#include <Foundation/Types/UniquePtr.h>
 #include <ProcGenPlugin/Resources/ProcGenGraphResource.h>
 #include <RendererCore/Pipeline/RenderData.h>
 
@@ -43,8 +45,8 @@ private:
   plDynamicArray<plComponentHandle> m_ComponentsToUpdate;
   plDynamicArray<UpdateContext> m_UpdateContexts;
 
-  plDynamicArray<plSharedPtr<plProcGenInternal::VertexColorTask>> m_UpdateTasks;
-  plTaskGroupID m_UpdateTaskGroupID;
+  plDynamicArray<plUniquePtr<plProcGenInternal::VertexColorTask>> m_UpdateTasks;
+  Plasma::JobCounter m_UpdateCounter;
   plUInt32 m_uiNextTaskIndex = 0;
 
   plUInt32 m_uiCustomDataIndex = 0;

@@ -231,6 +231,15 @@ void plProcPlacementComponentManager::Deinitialize()
 {
   plResourceManager::GetResourceEvents().RemoveEventHandler(plMakeDelegate(&plProcPlacementComponentManager::OnResourceEvent, this));
 
+  Plasma::JobSystem::WaitForCounter(&m_UpdateTilesCounter, 0, Plasma::JobLane::Worker);
+  for (auto& task : m_ProcessingTasks)
+  {
+    if (task.IsScheduled())
+    {
+      task.m_PlacementJobHandle.Wait();
+    }
+  }
+
   for (auto& activeTile : m_ActiveTiles)
   {
     activeTile.Deinitialize(*GetWorld());
@@ -280,8 +289,9 @@ void plProcPlacementComponentManager::FindTiles(const plWorldModule::UpdateConte
   }
 
   // Schedule find tiles tasks
-  m_UpdateTilesTaskGroupID = plTaskSystem::CreateTaskGroup(plTaskPriority::EarlyThisFrame);
+  Plasma::JobSystem::WaitForCounter(&m_UpdateTilesCounter, 0, Plasma::JobLane::Worker);
 
+  plHybridArray<FindPlacementTilesTask*, 32> tasksToRun;
   for (auto& visibleComponent : m_VisibleComponents)
   {
     plProcPlacementComponent* pComponent = nullptr;
@@ -293,16 +303,42 @@ void plProcPlacementComponentManager::FindTiles(const plWorldModule::UpdateConte
     auto& outputContexts = pComponent->m_OutputContexts;
     for (auto& outputContext : outputContexts)
     {
-      outputContext.m_pUpdateTilesTask->AddCameraPosition(visibleComponent.m_vCameraPosition);
+      if (outputContext.m_pUpdateTilesTask == nullptr)
+        continue;
 
-      if (outputContext.m_pUpdateTilesTask->IsTaskFinished())
+      if (!outputContext.m_pUpdateTilesTask->HasCameraPositions())
       {
-        plTaskSystem::AddTaskToGroup(m_UpdateTilesTaskGroupID, outputContext.m_pUpdateTilesTask);
+        tasksToRun.PushBack(outputContext.m_pUpdateTilesTask.Borrow());
       }
+
+      outputContext.m_pUpdateTilesTask->AddCameraPosition(visibleComponent.m_vCameraPosition);
     }
   }
 
-  plTaskSystem::StartTaskGroup(m_UpdateTilesTaskGroupID);
+  if (!tasksToRun.IsEmpty())
+  {
+    m_UpdateTilesCounter.Reset(static_cast<plInt32>(tasksToRun.GetCount()));
+    plHybridArray<Plasma::Job*, 32> jobs;
+    jobs.SetCountUninitialized(tasksToRun.GetCount());
+
+    for (plUInt32 i = 0; i < tasksToRun.GetCount(); ++i)
+    {
+      Plasma::Job* pJob = Plasma::JobSystem::AllocateJob();
+      pJob->fn = [](Plasma::Job& job, plUInt32 /*uiWorkerIndex*/)
+      {
+        FindPlacementTilesTask* pTask = job.PayloadAs<FindPlacementTilesTask*>();
+        Plasma::JobSystem::ScopedJobExecution scope(pTask->GetName(), /*bAllowWait=*/false);
+        pTask->Execute();
+      };
+      pJob->counter = &m_UpdateTilesCounter;
+      pJob->lane = static_cast<plUInt16>(Plasma::JobLane::Worker);
+      pJob->flags = Plasma::JobFlags::Leaf | Plasma::JobFlags::HighPriority;
+      pJob->PayloadAs<FindPlacementTilesTask*>() = tasksToRun[i];
+      jobs[i] = pJob;
+    }
+
+    Plasma::JobSystem::SubmitBatch(jobs.GetData(), jobs.GetCount());
+  }
 }
 
 void plProcPlacementComponentManager::PreparePlace(const plWorldModule::UpdateContext& context)
@@ -311,8 +347,7 @@ void plProcPlacementComponentManager::PreparePlace(const plWorldModule::UpdateCo
   {
     PL_PROFILE_SCOPE("Add new/remove old tiles");
 
-    plTaskSystem::WaitForGroup(m_UpdateTilesTaskGroupID);
-    m_UpdateTilesTaskGroupID.Invalidate();
+    Plasma::JobSystem::WaitForCounter(&m_UpdateTilesCounter, 0, Plasma::JobLane::Worker);
 
     for (auto& visibleComponent : m_VisibleComponents)
     {
@@ -432,8 +467,7 @@ void plProcPlacementComponentManager::PreparePlace(const plWorldModule::UpdateCo
     {
       PL_PROFILE_SCOPE("Prepare processing tasks");
 
-      plTaskGroupID prepareTaskGroupID = plTaskSystem::CreateTaskGroup(plTaskPriority::EarlyThisFrame);
-
+      plHybridArray<PreparePlacementTask*, 16> prepareTasks;
       for (auto& processingTask : m_ProcessingTasks)
       {
         if (!processingTask.IsValid() || processingTask.IsScheduled())
@@ -442,11 +476,34 @@ void plProcPlacementComponentManager::PreparePlace(const plWorldModule::UpdateCo
         auto& activeTile = m_ActiveTiles[processingTask.m_uiTileIndex];
         activeTile.PreparePlacementData(pWorld, pWorld->GetModuleReadOnly<plPhysicsWorldModuleInterface>(), *processingTask.m_pData);
 
-        plTaskSystem::AddTaskToGroup(prepareTaskGroupID, processingTask.m_pPrepareTask);
+        prepareTasks.PushBack(processingTask.m_pPrepareTask.Borrow());
       }
 
-      plTaskSystem::StartTaskGroup(prepareTaskGroupID);
-      plTaskSystem::WaitForGroup(prepareTaskGroupID);
+      if (!prepareTasks.IsEmpty())
+      {
+        Plasma::JobCounter prepareCounter(static_cast<plInt32>(prepareTasks.GetCount()));
+        plHybridArray<Plasma::Job*, 16> jobs;
+        jobs.SetCountUninitialized(prepareTasks.GetCount());
+
+        for (plUInt32 i = 0; i < prepareTasks.GetCount(); ++i)
+        {
+          Plasma::Job* pJob = Plasma::JobSystem::AllocateJob();
+          pJob->fn = [](Plasma::Job& job, plUInt32 /*uiWorkerIndex*/)
+          {
+            PreparePlacementTask* pTask = job.PayloadAs<PreparePlacementTask*>();
+            Plasma::JobSystem::ScopedJobExecution scope(pTask->GetName(), /*bAllowWait=*/true);
+            pTask->Execute();
+          };
+          pJob->counter = &prepareCounter;
+          pJob->lane = static_cast<plUInt16>(Plasma::JobLane::Worker);
+          pJob->flags = Plasma::JobFlags::HighPriority;
+          pJob->PayloadAs<PreparePlacementTask*>() = prepareTasks[i];
+          jobs[i] = pJob;
+        }
+
+        Plasma::JobSystem::SubmitBatch(jobs.GetData(), jobs.GetCount());
+        Plasma::JobSystem::WaitForCounter(&prepareCounter, 0, Plasma::JobLane::Worker);
+      }
     }
 
     {
@@ -458,7 +515,9 @@ void plProcPlacementComponentManager::PreparePlace(const plWorldModule::UpdateCo
           continue;
 
         processingTask.m_uiScheduledFrame = plRenderWorld::GetFrameCounter();
-        processingTask.m_PlacementTaskGroupID = plTaskSystem::StartSingleTask(processingTask.m_pPlacementTask, plTaskPriority::LongRunningHighPriority);
+        processingTask.m_PlacementJobHandle = Plasma::JobSystem::DispatchTracked(
+          [pTask = processingTask.m_pPlacementTask.Borrow()]() { pTask->Execute(); },
+          Plasma::JobLane::Background, Plasma::JobFlags::HighPriority, processingTask.m_pPlacementTask->GetName());
       }
     }
   }
@@ -484,7 +543,7 @@ void plProcPlacementComponentManager::PlaceObjects(const plWorldModule::UpdateCo
     if (!task.IsValid() || !task.IsScheduled())
       continue;
 
-    if (task.m_pPlacementTask->IsTaskFinished())
+    if (task.m_PlacementJobHandle.IsFinished())
     {
       plUInt32 uiPlacedObjects = 0;
 
@@ -712,7 +771,7 @@ void plProcPlacementComponentManager::DeallocateProcessingTask(plUInt32 uiTaskIn
   auto& task = m_ProcessingTasks[uiTaskIndex];
   if (task.IsScheduled())
   {
-    plTaskSystem::WaitForGroup(task.m_PlacementTaskGroupID);
+    task.m_PlacementJobHandle.Wait();
   }
 
   task.m_pData->Clear();

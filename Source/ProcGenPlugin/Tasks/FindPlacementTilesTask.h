@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Foundation/Threading/TaskSystem.h>
+#include <Foundation/Strings/String.h>
 #include <ProcGenPlugin/Declarations.h>
 
 enum
@@ -13,20 +13,24 @@ class plProcPlacementComponent;
 
 namespace plProcGenInternal
 {
-  class FindPlacementTilesTask final : public plTask
+  class FindPlacementTilesTask final
   {
   public:
     FindPlacementTilesTask(plProcPlacementComponent* pComponent, plUInt32 uiOutputIndex);
     ~FindPlacementTilesTask();
 
+    void Execute();
+
+    const char* GetName() const { return m_sName.GetData(); }
+
     void AddCameraPosition(const plVec3& vCameraPosition) { m_CameraPositions.PushBack(vCameraPosition); }
+    bool HasCameraPositions() const { return !m_CameraPositions.IsEmpty(); }
 
     plArrayPtr<const PlacementTileDesc> GetNewTiles() const { return m_NewTiles; }
     plArrayPtr<const plUInt64> GetOldTiles() const { return m_OldTileKeys; }
 
   private:
-    virtual void Execute() override;
-
+    plString m_sName;
     plProcPlacementComponent* m_pComponent = nullptr;
     plUInt32 m_uiOutputIndex = 0;
 

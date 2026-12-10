@@ -80,8 +80,7 @@ void plProcVertexColorComponentManager::Initialize()
       // Before upload callback
       [this]()
       {
-        plTaskSystem::WaitForGroup(m_UpdateTaskGroupID);
-        m_UpdateTaskGroupID.Invalidate();
+        Plasma::JobSystem::WaitForCounter(&m_UpdateCounter, 0, Plasma::JobLane::Worker);
         m_uiNextTaskIndex = 0;
       });
   }
@@ -104,6 +103,8 @@ void plProcVertexColorComponentManager::Deinitialize()
   plResourceManager::GetResourceEvents().RemoveEventHandler(plMakeDelegate(&plProcVertexColorComponentManager::OnResourceEvent, this));
 
   plProcVolumeComponent::GetAreaInvalidatedEvent().RemoveEventHandler(plMakeDelegate(&plProcVertexColorComponentManager::OnAreaInvalidated, this));
+
+  Plasma::JobSystem::WaitForCounter(&m_UpdateCounter, 0, Plasma::JobLane::Worker);
 
   SUPER::Deinitialize();
 }
@@ -158,11 +159,12 @@ void plProcVertexColorComponentManager::UpdateVertexColors(const plWorldModule::
   // Update
   if (m_ComponentsToUpdate.IsEmpty() == false)
   {
-    m_UpdateTaskGroupID = plTaskSystem::CreateTaskGroup(plTaskPriority::EarlyThisFrame);
+    Plasma::JobSystem::WaitForCounter(&m_UpdateCounter, 0, Plasma::JobLane::Worker);
 
     plGALDynamicBuffer* pBuffer = plGALDevice::GetDefaultDevice()->GetDynamicBuffer(pRenderDataManager->GetCustomInstanceDataBuffer(m_uiCustomDataIndex));
     PL_ASSERT_DEV(pBuffer != nullptr, "Vertex color buffer not found.");
 
+    const plUInt32 uiFirstTaskIndex = m_uiNextTaskIndex;
     for (const auto& updateContext : m_UpdateContexts)
     {
       if (updateContext.m_pComponent == nullptr)
@@ -173,7 +175,32 @@ void plProcVertexColorComponentManager::UpdateVertexColors(const plWorldModule::
 
     m_ComponentsToUpdate.Clear();
 
-    plTaskSystem::StartTaskGroup(m_UpdateTaskGroupID);
+    const plUInt32 uiNumTasks = m_uiNextTaskIndex - uiFirstTaskIndex;
+    if (uiNumTasks > 0)
+    {
+      m_UpdateCounter.Reset(static_cast<plInt32>(uiNumTasks));
+      plHybridArray<Plasma::Job*, 16> jobs;
+      jobs.SetCountUninitialized(uiNumTasks);
+
+      for (plUInt32 i = 0; i < uiNumTasks; ++i)
+      {
+        VertexColorTask* pTask = m_UpdateTasks[uiFirstTaskIndex + i].Borrow();
+        Plasma::Job* pJob = Plasma::JobSystem::AllocateJob();
+        pJob->fn = [](Plasma::Job& job, plUInt32 /*uiWorkerIndex*/)
+        {
+          VertexColorTask* pVertexColorTask = job.PayloadAs<VertexColorTask*>();
+          Plasma::JobSystem::ScopedJobExecution scope(pVertexColorTask->GetName(), /*bAllowWait=*/false);
+          pVertexColorTask->Execute();
+        };
+        pJob->counter = &m_UpdateCounter;
+        pJob->lane = static_cast<plUInt16>(Plasma::JobLane::Worker);
+        pJob->flags = Plasma::JobFlags::Leaf | Plasma::JobFlags::HighPriority;
+        pJob->PayloadAs<VertexColorTask*>() = pTask;
+        jobs[i] = pJob;
+      }
+
+      Plasma::JobSystem::SubmitBatch(jobs.GetData(), jobs.GetCount());
+    }
   }
 }
 
@@ -235,7 +262,7 @@ void plProcVertexColorComponentManager::UpdateComponentVertexColors(const Update
 
   plStringBuilder taskName = "VertexColor ";
   taskName.Append(pCpuMesh->GetResourceIdOrDescription());
-  pUpdateTask->ConfigureTask(taskName, plTaskNesting::Never);
+  pUpdateTask->SetName(taskName);
 
   const auto& meshBufferDescriptor = pCpuMesh->GetDescriptor().MeshBufferDesc();
   const auto meshBBox = pCpuMesh->GetDescriptor().GetBounds().GetBox();
@@ -248,8 +275,6 @@ void plProcVertexColorComponentManager::UpdateComponentVertexColors(const Update
   }
 
   pUpdateTask->Prepare(*GetWorld(), meshBufferDescriptor, pComponent->GetOwner()->GetGlobalTransform(), meshBBox, pComponent->m_Outputs, outputMappings, vertexColorData);
-
-  plTaskSystem::AddTaskToGroup(m_UpdateTaskGroupID, pUpdateTask);
 
   ++m_uiNextTaskIndex;
 }

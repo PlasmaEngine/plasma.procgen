@@ -16,8 +16,7 @@ FindPlacementTilesTask::FindPlacementTilesTask(plProcPlacementComponent* pCompon
 {
   plStringBuilder sName;
   sName.SetFormat("UpdateTiles {}", m_pComponent->m_OutputContexts[m_uiOutputIndex].m_pOutput->m_sName);
-
-  ConfigureTask(sName, plTaskNesting::Never);
+  m_sName = sName;
 }
 
 FindPlacementTilesTask::~FindPlacementTilesTask() = default;
