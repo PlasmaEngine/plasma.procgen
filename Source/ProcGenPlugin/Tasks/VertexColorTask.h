@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Foundation/CodeUtils/Expression/ExpressionVM.h>
-#include <Foundation/Threading/TaskSystem.h>
+#include <Foundation/Strings/String.h>
 #include <ProcGenPlugin/Declarations.h>
 
 struct plMeshBufferResourceDescriptor;
@@ -9,17 +9,20 @@ class plVolumeCollection;
 
 namespace plProcGenInternal
 {
-  class VertexColorTask final : public plTask
+  class VertexColorTask final
   {
   public:
     VertexColorTask();
     ~VertexColorTask();
 
+    void SetName(plStringView sName) { m_sName = sName; }
+    const char* GetName() const { return m_sName.GetData(); }
+
     void Prepare(const plWorld& world, const plMeshBufferResourceDescriptor& desc, const plTransform& transform, const plBoundingBox& bbox, plArrayPtr<plSharedPtr<const VertexColorOutput>> outputs, plArrayPtr<plProcVertexColorMapping> outputMappings, plArrayPtr<plColorLinearUB> outputVertexColors);
+    void Execute();
 
   private:
-    virtual void Execute() override;
-
+    plString m_sName;
     plHybridArray<plSharedPtr<const VertexColorOutput>, 2> m_Outputs;
     plHybridArray<plProcVertexColorMapping, 2> m_OutputMappings;
 

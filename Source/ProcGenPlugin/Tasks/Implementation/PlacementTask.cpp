@@ -17,10 +17,9 @@ static_assert(sizeof(PlacementPoint) == 32);
 static_assert(sizeof(PlacementTransform) == 64);
 
 PlacementTask::PlacementTask(PlacementData* pData, const char* szName)
-  : m_pData(pData)
+  : m_sName(szName)
+  , m_pData(pData)
 {
-  ConfigureTask(szName, plTaskNesting::Maybe);
-
   m_VM.RegisterFunction(plProcGenExpressionFunctions::s_ApplyVolumesFunc);
   m_VM.RegisterFunction(plProcGenExpressionFunctions::s_GetInstanceSeedFunc);
 }

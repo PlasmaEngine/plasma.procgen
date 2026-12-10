@@ -1,23 +1,25 @@
 #pragma once
 
-#include <Foundation/Threading/TaskSystem.h>
+#include <Foundation/Strings/String.h>
 #include <ProcGenPlugin/Declarations.h>
 
 namespace plProcGenInternal
 {
-  class PreparePlacementTask final : public plTask
+  class PreparePlacementTask final
   {
   public:
     PreparePlacementTask(PlacementData* pData, const char* szName);
     ~PreparePlacementTask();
 
     void Clear() {}
+    void Execute();
+
+    const char* GetName() const { return m_sName.GetData(); }
 
   private:
     friend class PlacementTile;
 
+    plString m_sName;
     PlacementData* m_pData = nullptr;
-
-    virtual void Execute() override;
   };
 } // namespace plProcGenInternal

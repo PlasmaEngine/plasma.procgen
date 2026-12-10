@@ -8,9 +8,9 @@
 using namespace plProcGenInternal;
 
 PreparePlacementTask::PreparePlacementTask(PlacementData* pData, const char* szName)
-  : m_pData(pData)
+  : m_sName(szName)
+  , m_pData(pData)
 {
-  ConfigureTask(szName, plTaskNesting::Maybe);
 }
 
 PreparePlacementTask::~PreparePlacementTask() = default;

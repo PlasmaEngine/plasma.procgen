@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/World/World.h>
+#include <Foundation/Threading/JobSystem.h>
 #include <Foundation/Types/SharedPtr.h>
 #include <Foundation/Types/UniquePtr.h>
 #include <ProcGenPlugin/Resources/ProcGenGraphResource.h>
@@ -65,20 +66,20 @@ private:
   struct ProcessingTask
   {
     PL_ALWAYS_INLINE bool IsValid() const { return m_uiTileIndex != plInvalidIndex; }
-    PL_ALWAYS_INLINE bool IsScheduled() const { return m_PlacementTaskGroupID.IsValid(); }
+    PL_ALWAYS_INLINE bool IsScheduled() const { return m_PlacementJobHandle.IsValid(); }
     PL_ALWAYS_INLINE void Invalidate()
     {
       m_uiScheduledFrame = -1;
-      m_PlacementTaskGroupID.Invalidate();
+      m_PlacementJobHandle.Reset();
       m_uiTileIndex = plInvalidIndex;
     }
 
-    plUInt64 m_uiScheduledFrame;
+    plUInt64 m_uiScheduledFrame = static_cast<plUInt64>(-1);
     plUniquePtr<plProcGenInternal::PlacementData> m_pData;
-    plSharedPtr<plProcGenInternal::PreparePlacementTask> m_pPrepareTask;
-    plSharedPtr<plProcGenInternal::PlacementTask> m_pPlacementTask;
-    plTaskGroupID m_PlacementTaskGroupID;
-    plUInt32 m_uiTileIndex;
+    plUniquePtr<plProcGenInternal::PreparePlacementTask> m_pPrepareTask;
+    plUniquePtr<plProcGenInternal::PlacementTask> m_pPlacementTask;
+    Plasma::JobHandle m_PlacementJobHandle;
+    plUInt32 m_uiTileIndex = plInvalidIndex;
   };
 
   plDynamicArray<ProcessingTask> m_ProcessingTasks;
@@ -93,7 +94,7 @@ private:
   plDynamicArray<SortedProcessingTask> m_SortedProcessingTasks;
 
   plDynamicArray<plProcGenInternal::PlacementTileDesc> m_NewTiles;
-  plTaskGroupID m_UpdateTilesTaskGroupID;
+  Plasma::JobCounter m_UpdateTilesCounter;
 };
 
 //////////////////////////////////////////////////////////////////////////
@@ -175,7 +176,7 @@ private:
 
     plHashTable<plUInt64, TileIndexAndAge> m_TileIndices;
 
-    plSharedPtr<plProcGenInternal::FindPlacementTilesTask> m_pUpdateTilesTask;
+    plUniquePtr<plProcGenInternal::FindPlacementTilesTask> m_pUpdateTilesTask;
   };
 
   plDynamicArray<OutputContext> m_OutputContexts;
