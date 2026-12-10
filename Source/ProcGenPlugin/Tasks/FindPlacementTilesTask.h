@@ -32,7 +32,7 @@ namespace plProcGenInternal
 
     plHybridArray<plVec3, 2> m_CameraPositions;
 
-    plDynamicArray<PlacementTileDesc, plAlignedAllocatorWrapper> m_NewTiles;
+    plDynamicArray<PlacementTileDesc> m_NewTiles;
     plDynamicArray<plUInt64> m_OldTileKeys;
 
     struct TileByAge

@@ -322,6 +322,6 @@ namespace plProcGenInternal
       return plBoundingBox::MakeFromMinMax(vMin, vMax);
     }
 
-    plHybridArray<plSimdMat4f, 8, plAlignedAllocatorWrapper> m_GlobalToLocalBoxTransforms;
+    plHybridArray<plSimdMat4f, 8> m_GlobalToLocalBoxTransforms;
   };
 } // namespace plProcGenInternal

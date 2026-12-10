@@ -22,7 +22,7 @@ namespace plProcGenInternal
     plUInt32 m_uiTileSeed = 0;
     plBoundingBox m_TileBoundingBox;
 
-    plDynamicArray<plSimdMat4f, plAlignedAllocatorWrapper> m_GlobalToLocalBoxTransforms;
+    plDynamicArray<plSimdMat4f> m_GlobalToLocalBoxTransforms;
 
     plDeque<plVolumeCollection> m_VolumeCollections;
     plExpression::GlobalData m_GlobalData;

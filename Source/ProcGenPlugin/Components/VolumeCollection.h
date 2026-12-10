@@ -75,9 +75,9 @@ public:
   void AddImage(const plSimdTransform& transform, const plVec3& vExtents, plEnum<plProcGenBlendMode> blendMode, float fSortOrder, float fValue, const plVec3& vFadeOutStart, const plImageDataResourceHandle& hImage);
 
 private:
-  plDynamicArray<Sphere, plAlignedAllocatorWrapper> m_Spheres;
-  plDynamicArray<Box, plAlignedAllocatorWrapper> m_Boxes;
-  plDynamicArray<Image, plAlignedAllocatorWrapper> m_Images;
+  plDynamicArray<Sphere> m_Spheres;
+  plDynamicArray<Box> m_Boxes;
+  plDynamicArray<Image> m_Images;
 
   plDynamicArray<const Shape*> m_SortedShapes;
 };
