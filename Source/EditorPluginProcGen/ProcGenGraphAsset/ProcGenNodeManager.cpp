@@ -23,8 +23,7 @@ void plProcGenNodeManager::InternalCreatePins(const plDocumentObject* pObject, N
   if (!pType->IsDerivedFrom(pNodeBaseType))
     return;
 
-  plHybridArray<const plAbstractProperty*, 32> properties;
-  pType->GetAllProperties(properties);
+  const auto properties = pType->GetAllProperties();
 
   for (auto pProp : properties)
   {

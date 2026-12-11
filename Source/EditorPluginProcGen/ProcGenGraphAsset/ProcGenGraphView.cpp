@@ -87,8 +87,7 @@ void plProcGenGraphController::ComputeNodeTitle(const plVisualGraphObjectManager
   out_sTitle = pAttr->GetTitle();
   FillInputPlaceholders(pManager, pNode, out_sTitle);
 
-  plHybridArray<const plAbstractProperty*, 32> properties;
-  pRtti->GetAllProperties(properties);
+  const auto properties = pRtti->GetAllProperties();
 
   plStringBuilder sValue;
   plStringBuilder sPlaceholder;
