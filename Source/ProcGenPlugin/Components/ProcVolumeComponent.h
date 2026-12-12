@@ -51,7 +51,7 @@ protected:
 
 //////////////////////////////////////////////////////////////////////////
 
-using plProcVolumeSphereComponentManager = plComponentManager<class plProcVolumeSphereComponent, plBlockStorageType::Compact>;
+using plProcVolumeSphereComponentManager = plComponentManager<class plProcVolumeSphereComponent>;
 
 class PL_PROCGENPLUGIN_DLL plProcVolumeSphereComponent : public plProcVolumeComponent
 {
@@ -80,7 +80,7 @@ protected:
 
 //////////////////////////////////////////////////////////////////////////
 
-using plProcVolumeBoxComponentManager = plComponentManager<class plProcVolumeBoxComponent, plBlockStorageType::Compact>;
+using plProcVolumeBoxComponentManager = plComponentManager<class plProcVolumeBoxComponent>;
 
 class PL_PROCGENPLUGIN_DLL plProcVolumeBoxComponent : public plProcVolumeComponent
 {
@@ -109,7 +109,7 @@ protected:
 
 //////////////////////////////////////////////////////////////////////////
 
-using plProcVolumeImageComponentManager = plComponentManager<class plProcVolumeImageComponent, plBlockStorageType::Compact>;
+using plProcVolumeImageComponentManager = plComponentManager<class plProcVolumeImageComponent>;
 
 class PL_PROCGENPLUGIN_DLL plProcVolumeImageComponent : public plProcVolumeBoxComponent
 {

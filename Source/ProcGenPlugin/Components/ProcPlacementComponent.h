@@ -12,7 +12,7 @@ struct plMsgExtractRenderData;
 
 //////////////////////////////////////////////////////////////////////////
 
-class PL_PROCGENPLUGIN_DLL plProcPlacementComponentManager : public plComponentManager<plProcPlacementComponent, plBlockStorageType::Compact>
+class PL_PROCGENPLUGIN_DLL plProcPlacementComponentManager : public plComponentManager<plProcPlacementComponent>
 {
 public:
   plProcPlacementComponentManager(plWorld* pWorld);

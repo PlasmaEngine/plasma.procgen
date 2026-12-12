@@ -10,7 +10,7 @@ class plMeshComponentBase;
 class plProcVertexColorComponent;
 using plCpuMeshResourceHandle = plTypedResourceHandle<class plCpuMeshResource>;
 
-class PL_PROCGENPLUGIN_DLL plProcVertexColorComponentManager : public plComponentManager<plProcVertexColorComponent, plBlockStorageType::Compact>
+class PL_PROCGENPLUGIN_DLL plProcVertexColorComponentManager : public plComponentManager<plProcVertexColorComponent>
 {
   PL_DISALLOW_COPY_AND_ASSIGN(plProcVertexColorComponentManager);
 

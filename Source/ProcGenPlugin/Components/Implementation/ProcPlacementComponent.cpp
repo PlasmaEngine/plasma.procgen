@@ -192,7 +192,7 @@ namespace
 } // namespace
 
 plProcPlacementComponentManager::plProcPlacementComponentManager(plWorld* pWorld)
-  : plComponentManager<plProcPlacementComponent, plBlockStorageType::Compact>(pWorld)
+  : plComponentManager<plProcPlacementComponent>(pWorld)
 {
 }
 

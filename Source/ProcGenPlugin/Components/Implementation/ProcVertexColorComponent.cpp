@@ -47,7 +47,7 @@ namespace
 using namespace plProcGenInternal;
 
 plProcVertexColorComponentManager::plProcVertexColorComponentManager(plWorld* pWorld)
-  : plComponentManager<plProcVertexColorComponent, plBlockStorageType::Compact>(pWorld)
+  : plComponentManager<plProcVertexColorComponent>(pWorld)
 {
 }
 
