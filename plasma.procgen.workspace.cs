@@ -8,6 +8,11 @@ public class PlasmaProcGenWorkspace : WorkspaceRules
     public PlasmaProcGenWorkspace(BuildContext context) : base(context)
     {
         TargetNames.Add("ProcGenPlugin");
-        TargetNames.Add("EditorPluginProcGen");
+
+        // Android builds the runtime plugin only.
+        if (context.Platform != TargetPlatform.Android)
+        {
+            TargetNames.Add("EditorPluginProcGen");
+        }
     }
 }
