@@ -1,6 +1,7 @@
 #include <ProcGenPlugin/ProcGenPluginPCH.h>
 
 #include <Foundation/Profiling/Profiling.h>
+#include <Foundation/Types/ScopeExit.h>
 #include <ProcGenPlugin/Components/VolumeCollection.h>
 #include <ProcGenPlugin/Tasks/Utils.h>
 #include <ProcGenPlugin/Tasks/VertexColorTask.h>
@@ -131,6 +132,8 @@ void VertexColorTask::Prepare(const plWorld& world, const plMeshBufferResourceDe
 
 void VertexColorTask::Execute()
 {
+  // Idle task objects can survive for many frames. Release sampled images now.
+  PL_SCOPE_EXIT(m_GlobalData.Clear(); m_VolumeCollections.Clear());
   if (m_InputVertices.IsEmpty())
     return;
 

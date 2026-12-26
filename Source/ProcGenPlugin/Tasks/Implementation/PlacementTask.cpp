@@ -6,6 +6,7 @@
 #include <Foundation/Profiling/Profiling.h>
 #include <Foundation/SimdMath/SimdConversion.h>
 #include <Foundation/SimdMath/SimdRandom.h>
+#include <ProcGenPlugin/Components/Implementation/PlacementSelection.h>
 #include <ProcGenPlugin/Tasks/PlacementData.h>
 #include <ProcGenPlugin/Tasks/PlacementTask.h>
 #include <ProcGenPlugin/Tasks/Utils.h>
@@ -244,7 +245,7 @@ void PlacementTask::ExecuteVM()
 
       // Vegetation mode indexes the vegetation types; every other mode needs a valid prefab at the object index.
       const bool bObjectValid = bVegetation ? inputPoint.m_uiObjectIndex < pOutput->m_VegetationTypes.GetCount()
-                                            : (inputPoint.m_uiObjectIndex < pOutput->m_ObjectsToPlace.GetCount() && pOutput->m_ObjectsToPlace[inputPoint.m_uiObjectIndex].IsValid());
+                                            : HasPrefabAt(pOutput->m_ObjectsToPlace, inputPoint.m_uiObjectIndex);
       if (bObjectValid)
       {
         m_ValidPoints.PushBack(i);

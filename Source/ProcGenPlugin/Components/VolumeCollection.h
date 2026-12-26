@@ -1,11 +1,11 @@
 #pragma once
 
+#include <Core/ResourceManager/ResourceManager.h>
 #include <Core/World/World.h>
 #include <Foundation/Math/Float16.h>
 #include <Foundation/Types/TagSet.h>
+#include <GameEngine/Utils/ImageDataResource.h>
 #include <ProcGenPlugin/Declarations.h>
-
-using plImageDataResourceHandle = plTypedResourceHandle<class plImageDataResource>;
 
 class PL_PROCGENPLUGIN_DLL plVolumeCollection : public plReflectedClass
 {
@@ -62,7 +62,7 @@ public:
     plUInt32 m_uiImageHeight = 0;
   };
 
-  bool IsEmpty() { return m_Spheres.IsEmpty() && m_Boxes.IsEmpty(); }
+  bool IsEmpty() const { return m_Spheres.IsEmpty() && m_Boxes.IsEmpty() && m_Images.IsEmpty(); }
 
   float EvaluateAtGlobalPosition(const plSimdVec4f& vPosition, float fInitialValue, plProcVolumeImageMode::Enum imgMode, const plColor& refColor) const;
 
@@ -77,6 +77,8 @@ public:
 private:
   plDynamicArray<Sphere> m_Spheres;
   plDynamicArray<Box> m_Boxes;
+  // Keep the exact image revisions backing m_pPixelData pinned while jobs sample them.
+  plDynamicArray<plResourceLock<plImageDataResource>> m_ImagePins;
   plDynamicArray<Image> m_Images;
 
   plDynamicArray<const Shape*> m_SortedShapes;

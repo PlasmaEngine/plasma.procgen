@@ -2,6 +2,7 @@
 
 #include <GameEngine/Utils/ImageDataResource.h>
 #include <GameEngine/Volumes/VolumeSampler.h>
+#include <ProcGenPlugin/Components/Implementation/PlacementSelection.h>
 #include <ProcGenPlugin/Components/VolumeCollection.h>
 #include <Texture/Image/ImageUtils.h>
 
@@ -18,7 +19,7 @@ namespace
       case plProcGenBlendMode::Multiply:
         return fInitialValue * fNewValue;
       case plProcGenBlendMode::Divide:
-        return fInitialValue / fNewValue;
+        return plProcGenInternal::DivideVolume(fInitialValue, fNewValue);
       case plProcGenBlendMode::Max:
         return plMath::Max(fInitialValue, fNewValue);
       case plProcGenBlendMode::Min:
@@ -145,6 +146,13 @@ float plVolumeCollection::EvaluateAtGlobalPosition(const plSimdVec4f& vPosition,
 void plVolumeCollection::ExtractVolumesInBox(const plWorld& world, const plBoundingBox& box, plSpatialData::Category spatialCategory,
   const plTagSet& includeTags, plVolumeCollection& out_collection, const plRTTI* pComponentBaseType)
 {
+  // Reusing a collection must release the previous pins and all sorted pointers.
+  out_collection.m_SortedShapes.Clear();
+  out_collection.m_Spheres.Clear();
+  out_collection.m_Boxes.Clear();
+  out_collection.m_Images.Clear();
+  out_collection.m_ImagePins.Clear();
+
   plMsgExtractVolumes msg;
   msg.m_pCollection = &out_collection;
 
@@ -190,28 +198,7 @@ void plVolumeCollection::ExtractVolumesInBox(const plWorld& world, const plBound
     Box* pBox = uiCurrentBox < uiNumBoxes ? &out_collection.m_Boxes[uiCurrentBox] : nullptr;
     Image* pImage = uiCurrentImage < uiNumImages ? &out_collection.m_Images[uiCurrentImage] : nullptr;
 
-    Shape* pSmallestShape = nullptr;
-    plUInt32 uiSmallestKey = 0xFFFFFFFF;
-
-    if (pSphere && pSphere->m_uiSortingKey < uiSmallestKey)
-    {
-      pSmallestShape = pSphere;
-      uiSmallestKey = pSmallestShape->m_uiSortingKey;
-    }
-
-    if (pBox && pBox->m_uiSortingKey < uiSmallestKey)
-    {
-      pSmallestShape = pBox;
-      uiSmallestKey = pSmallestShape->m_uiSortingKey;
-    }
-
-    if (pImage && pImage->m_uiSortingKey < uiSmallestKey)
-    {
-      pSmallestShape = pImage;
-      uiSmallestKey = pSmallestShape->m_uiSortingKey;
-    }
-
-    PL_IGNORE_UNUSED(uiSmallestKey);
+    Shape* pSmallestShape = plProcGenInternal::NextVolume<Shape>(pSphere, pBox, pImage);
     PL_ASSERT_DEBUG(pSmallestShape != nullptr, "Error sorting proc-gen volumes.");
 
     out_collection.m_SortedShapes.PushBack(pSmallestShape);
@@ -280,10 +267,13 @@ void plVolumeCollection::AddImage(const plSimdTransform& transform, const plVec3
 
   if (shape.m_Image.IsValid())
   {
-    plResourceLock<plImageDataResource> pImage(shape.m_Image, plResourceAcquireMode::BlockTillLoaded);
+    plResourceLock<plImageDataResource> pImage(shape.m_Image, plResourceAcquireMode::BlockTillLoaded_NeverFail);
+    if (!pImage.IsValid() || !pImage->GetDescriptor().m_Image.IsValid())
+      return;
     shape.m_pPixelData = pImage->GetDescriptor().m_Image.GetPixelPointer<plColor>();
     shape.m_uiImageWidth = pImage->GetDescriptor().m_Image.GetWidth();
     shape.m_uiImageHeight = pImage->GetDescriptor().m_Image.GetHeight();
+    m_ImagePins.PushBack(std::move(pImage));
   }
 }
 
