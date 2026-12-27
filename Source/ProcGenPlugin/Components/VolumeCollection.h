@@ -12,6 +12,11 @@ class PL_PROCGENPLUGIN_DLL plVolumeCollection : public plReflectedClass
   PL_ADD_DYNAMIC_REFLECTION(plVolumeCollection, plReflectedClass);
 
 public:
+  // The image pins cannot be copied, and MSVC would generate the copy functions of an exported class.
+  plVolumeCollection() = default;
+  plVolumeCollection(const plVolumeCollection&) = delete;
+  plVolumeCollection& operator=(const plVolumeCollection&) = delete;
+
   struct ShapeType
   {
     using StorageType = plUInt8;
