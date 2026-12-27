@@ -4,6 +4,8 @@
 #include <Core/Prefabs/PrefabReferenceComponent.h>
 #include <Core/World/World.h>
 #include <Foundation/SimdMath/SimdConversion.h>
+#include <Foundation/Utilities/Stats.h>
+#include <ProcGenPlugin/Components/Implementation/PlacementSelection.h>
 #include <ProcGenPlugin/Components/Implementation/PlacementTile.h>
 #include <ProcGenPlugin/Components/ProcPlacementComponent.h>
 #include <ProcGenPlugin/Tasks/PlacementData.h>
@@ -29,6 +31,7 @@ PlacementTile::PlacementTile(PlacementTile&& other)
   other.m_State = State::Invalid;
 
   m_PlacedObjects = std::move(other.m_PlacedObjects);
+  m_VegetationTiles = std::move(other.m_VegetationTiles);
   m_RenderGroups = std::move(other.m_RenderGroups);
 }
 
@@ -77,6 +80,16 @@ void PlacementTile::Deinitialize(plWorld& ref_world)
   m_Desc.m_hComponent.Invalidate();
   m_pOutput = nullptr;
   m_State = State::Invalid;
+}
+
+bool PlacementTile::UsesRenderResource(const plHashSet<plUInt64>& resources) const
+{
+  for (const auto& group : m_RenderGroups)
+  {
+    if (resources.Contains(group.m_hMesh.GetResourceIDHash()) || resources.Contains(group.m_hMaterial.GetResourceIDHash()))
+      return true;
+  }
+  return false;
 }
 
 bool PlacementTile::IsValid() const
@@ -143,24 +156,28 @@ plUInt32 PlacementTile::PlaceObjects(plWorld& ref_world, plArrayPtr<const Placem
 {
   PL_PROFILE_SCOPE("PlacementTile::PlaceObjects");
 
-  plGameObjectDesc desc;
-  auto& objectsToPlace = m_pOutput->m_ObjectsToPlace;
+  const auto& objectsToPlace = m_pOutput->m_ObjectsToPlace;
+  const bool bVegetation = m_pOutput->m_RenderMode == plProcPlacementRenderMode::Vegetation && !m_pOutput->m_VegetationTypes.IsEmpty();
 
   plHybridArray<plPrefabResource*, 4> prefabs;
-  prefabs.SetCount(objectsToPlace.GetCount());
+  prefabs.SetCount(objectsToPlace.GetCount(), nullptr);
+  plHybridArray<plUInt8, 4> attempted;
+  attempted.SetCount(objectsToPlace.GetCount(), 0);
 
-
-
-  for (auto& objectTransform : objectTransforms)
+  for (const auto& objectTransform : objectTransforms)
   {
     const plUInt32 uiObjectIndex = objectTransform.m_uiObjectIndex;
-    plPrefabResource* pPrefab = prefabs[uiObjectIndex];
+    if ((bVegetation && uiObjectIndex >= m_pOutput->m_VegetationTypes.GetCount()) || !HasPrefabAt(objectsToPlace, uiObjectIndex))
+      continue;
 
-    if (pPrefab == nullptr)
+    if (!attempted[uiObjectIndex])
     {
-      pPrefab = plResourceManager::BeginAcquireResource(objectsToPlace[uiObjectIndex], plResourceAcquireMode::BlockTillLoaded);
-      prefabs[uiObjectIndex] = pPrefab;
+      attempted[uiObjectIndex] = 1;
+      prefabs[uiObjectIndex] = plResourceManager::BeginAcquireResource(objectsToPlace[uiObjectIndex], plResourceAcquireMode::BlockTillLoaded_NeverFail);
     }
+    plPrefabResource* pPrefab = prefabs[uiObjectIndex];
+    if (pPrefab == nullptr)
+      continue;
 
     plTransform transform = plSimdConversion::ToTransform(objectTransform.m_Transform);
     plHybridArray<plGameObject*, 8> rootObjects;
@@ -205,20 +222,28 @@ plUInt32 PlacementTile::PlaceVegetation(plWorld& ref_world, plArrayPtr<const Pla
 {
   PL_PROFILE_SCOPE("PlacementTile::PlaceVegetation");
 
-  plVegetationWorldModuleInterface* pVegetation = ref_world.GetOrCreateModule<plVegetationWorldModuleInterface>();
-  if (pVegetation == nullptr)
+  if (objectTransforms.IsEmpty())
+  {
+    m_State = State::Finished;
     return 0;
+  }
 
   const auto& types = m_pOutput->m_VegetationTypes;
-  if (types.IsEmpty())
-    return 0;
+  auto* pVegetation = types.IsEmpty() ? nullptr : ref_world.GetOrCreateModule<plVegetationWorldModuleInterface>();
+  if (pVegetation == nullptr)
+  {
+    plStats::SetStat("ProcGen/Vegetation/LastFallbackReason", types.IsEmpty() ? "no vegetation types" : "vegetation module unavailable");
+    return PlaceObjects(ref_world, objectTransforms);
+  }
 
   plHybridArray<plDynamicArray<plVegetationInstanceDesc>, 4> perType;
   perType.SetCount(types.GetCount());
 
   for (const PlacementTransform& objectTransform : objectTransforms)
   {
-    const plUInt32 uiTypeIndex = plMath::Min<plUInt32>(objectTransform.m_uiObjectIndex, types.GetCount() - 1);
+    const plUInt32 uiTypeIndex = objectTransform.m_uiObjectIndex;
+    if (uiTypeIndex >= types.GetCount())
+      continue;
     const plTransform transform = plSimdConversion::ToTransform(objectTransform.m_Transform);
 
     plVegetationInstanceDesc& desc = perType[uiTypeIndex].ExpandAndGetRef();
@@ -232,17 +257,45 @@ plUInt32 PlacementTile::PlaceVegetation(plWorld& ref_world, plArrayPtr<const Pla
   }
 
   plUInt32 uiPlaced = 0;
+  plHybridArray<plUInt8, 4> accepted;
+  accepted.SetCount(types.GetCount(), 0);
+  bool bMissingType = false;
+  bool bRefusedType = false;
   for (plUInt32 uiTypeIndex = 0; uiTypeIndex < types.GetCount(); ++uiTypeIndex)
   {
-    if (perType[uiTypeIndex].IsEmpty() || types[uiTypeIndex].IsEmpty())
+    if (perType[uiTypeIndex].IsEmpty())
       continue;
+    if (types[uiTypeIndex].IsEmpty())
+    {
+      bMissingType = true;
+      continue;
+    }
 
     const plVegetationTileHandle hTile = pVegetation->AddInstances(types[uiTypeIndex], perType[uiTypeIndex], plVegetationSource::Procedural);
     if (hTile.IsInvalidated())
+    {
+      bRefusedType = true;
       continue;
+    }
 
+    accepted[uiTypeIndex] = 1;
     m_VegetationTiles.PushBack(hTile);
     uiPlaced += perType[uiTypeIndex].GetCount();
+  }
+
+  if (bMissingType || bRefusedType)
+  {
+    plStats::SetStat("ProcGen/Vegetation/LastFallbackReason", bRefusedType ? "vegetation tile refused" : "empty vegetation type");
+    // Preserve point order. Never spawn a second copy for an accepted type or
+    // silently redirect an unmapped type to the last prefab.
+    plDynamicArray<PlacementTransform> fallback;
+    for (const auto& transform : objectTransforms)
+    {
+      if (NeedsPrefabFallback(accepted, m_pOutput->m_ObjectsToPlace, transform.m_uiObjectIndex))
+        fallback.PushBack(transform);
+    }
+    if (!fallback.IsEmpty())
+      uiPlaced += PlaceObjects(ref_world, fallback);
   }
 
   m_State = State::Finished;

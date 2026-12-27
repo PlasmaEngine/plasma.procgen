@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/World/World.h>
+#include <Foundation/Containers/HashSet.h>
 #include <Foundation/Threading/JobSystem.h>
 #include <Foundation/Types/SharedPtr.h>
 #include <Foundation/Types/UniquePtr.h>
@@ -58,6 +59,8 @@ private:
   mutable plMutex m_VisibleComponentsMutex;
   mutable plDynamicArray<VisibleComponent> m_VisibleComponents;
 
+  plMutex m_ReloadMutex;
+  plHashSet<plUInt64> m_ReloadedResources;
   plDynamicArray<plComponentHandle> m_ComponentsToUpdate;
 
   plDynamicArray<plProcGenInternal::PlacementTile> m_ActiveTiles;

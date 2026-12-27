@@ -2,6 +2,7 @@
 
 #include <Core/Interfaces/VegetationWorldModule.h>
 #include <Core/World/Declarations.h>
+#include <Foundation/Containers/HashSet.h>
 #include <Foundation/Types/UniquePtr.h>
 #include <ProcGenPlugin/Declarations.h>
 #include <RendererCore/Material/MaterialResource.h>
@@ -43,6 +44,7 @@ namespace plProcGenInternal
     void Deinitialize(plWorld& ref_world);
 
     bool IsValid() const;
+    bool UsesRenderResource(const plHashSet<plUInt64>& resources) const;
 
     const PlacementTileDesc& GetDesc() const;
     const PlacementOutput* GetOutput() const;
@@ -54,7 +56,7 @@ namespace plProcGenInternal
 
     plUInt32 PlaceObjects(plWorld& ref_world, plArrayPtr<const PlacementTransform> objectTransforms);
     plUInt32 PlaceRenderData(plArrayPtr<const PlacementTransform> objectTransforms, plArrayPtr<const FlattenedPrefabRenderData> flattenedPrefabs);
-    /// \brief Hands the transforms to the world's vegetation module, one tile per vegetation type. Returns 0 without a module.
+    /// \brief Places one tile per vegetation type, with optional same-index prefab fallbacks for unplaced types.
     plUInt32 PlaceVegetation(plWorld& ref_world, plArrayPtr<const PlacementTransform> objectTransforms);
     void ExtractRenderData(const plProcPlacementComponent& ownerComponent, plMsgExtractRenderData& ref_msg) const;
     plUInt32 GetRenderInstanceCount() const;

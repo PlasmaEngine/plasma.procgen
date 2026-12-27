@@ -26,7 +26,7 @@
 using namespace plProcGenInternal;
 
 plCVarInt cvar_ProcGenProcessingMaxTiles("ProcGen.Processing.MaxTiles", 8, plCVarFlags::Default, "Maximum number of tiles in process");
-plCVarInt cvar_ProcGenProcessingMaxNewObjectsPerFrame("ProcGen.Processing.MaxNewObjectsPerFrame", 256, plCVarFlags::Default, "Maximum number of objects placed per frame");
+plCVarInt cvar_ProcGenProcessingMaxNewObjectsPerFrame("ProcGen.Processing.MaxNewObjectsPerFrame", 256, plCVarFlags::Default, "Soft placement budget per frame. Complete tiles and multi-root prefabs can exceed it.");
 plCVarBool cvar_ProcGenVisTiles("ProcGen.VisTiles", false, plCVarFlags::Default, "Enables debug visualization of procedural placement tiles");
 plCVarBool cvar_ProcGenVegetationGpuInstancing("ProcGen.Vegetation.GpuInstancing", true, plCVarFlags::Default, "Enables render-only GPU instancing for compatible procedural placement prefabs");
 
@@ -39,7 +39,35 @@ namespace
   };
 
   plMutex s_FlattenedPrefabMutex;
+  plUInt64 s_uiPrefabGeneration = 0;
   plHashTable<plString, CachedFlattenedPrefab> s_FlattenedPrefabCache;
+  plHashSet<plUInt64> s_ChangedRenderResources;
+
+  // Hold s_FlattenedPrefabMutex. Batch invalidations so a transition unloading
+  // many meshes does not scan the cache per resource and per listening world.
+  void InvalidateRenderResources()
+  {
+    if (s_ChangedRenderResources.IsEmpty())
+      return;
+    for (auto it = s_FlattenedPrefabCache.GetIterator(); it.IsValid();)
+    {
+      bool bRemove = !it.Value().m_bValid;
+      for (const auto& entry : it.Value().m_RenderData.m_Entries)
+      {
+        if (s_ChangedRenderResources.Contains(entry.m_hMesh.GetResourceIDHash()) ||
+            s_ChangedRenderResources.Contains(entry.m_hMaterial.GetResourceIDHash()))
+        {
+          bRemove = true;
+          break;
+        }
+      }
+      if (bRemove)
+        it = s_FlattenedPrefabCache.Remove(it);
+      else
+        it.Next();
+    }
+    s_ChangedRenderResources.Clear();
+  }
 
   bool IsAcceleratedVegetationCategory(plRenderData::Category category)
   {
@@ -65,34 +93,43 @@ namespace
     }
   }
 
-  const CachedFlattenedPrefab& GetFlattenedPrefabData(const plPrefabResourceHandle& hPrefab)
+  CachedFlattenedPrefab GetFlattenedPrefabData(const plPrefabResourceHandle& hPrefab)
   {
-    static CachedFlattenedPrefab s_InvalidPrefab;
-
     if (!hPrefab.IsValid())
-      return s_InvalidPrefab;
+      return {};
 
     const plString sResourceId = hPrefab.GetResourceID();
-
-    PL_LOCK(s_FlattenedPrefabMutex);
-
-    if (const CachedFlattenedPrefab* pCached = s_FlattenedPrefabCache.GetValue(sResourceId))
+    plUInt64 uiGeneration;
     {
-      return *pCached;
+      PL_LOCK(s_FlattenedPrefabMutex);
+      InvalidateRenderResources();
+      if (const auto* pCached = s_FlattenedPrefabCache.GetValue(sResourceId))
+        return *pCached;
+      uiGeneration = s_uiPrefabGeneration;
     }
 
+    // Resource loading and world creation can themselves trigger resource events.
+    // Never return a reference into a table that another world can clear.
     CachedFlattenedPrefab result;
-
-    auto CacheAndReturn = [&]() -> const CachedFlattenedPrefab& {
-      s_FlattenedPrefabCache.Insert(sResourceId, result);
-      return *s_FlattenedPrefabCache.GetValue(sResourceId);
+    auto CacheAndReturn = [&]() -> CachedFlattenedPrefab {
+      PL_LOCK(s_FlattenedPrefabMutex);
+      if (uiGeneration != s_uiPrefabGeneration)
+      {
+        result.m_bValid = false;
+        result.m_RenderData.m_sFallbackReason = "resource changed during prefab probe";
+      }
+      else
+      {
+        s_FlattenedPrefabCache.Insert(sResourceId, result);
+      }
+      return std::move(result);
     };
 
     plResourceLock<plPrefabResource> pPrefab(hPrefab, plResourceAcquireMode::BlockTillLoaded_NeverFail);
     if (pPrefab.GetAcquireResult() != plResourceAcquireResult::Final)
     {
       result.m_RenderData.m_sFallbackReason = "prefab not loaded";
-      return CacheAndReturn();
+      return result;
     }
 
     plWorldDesc worldDesc("ProcGenVegetationPrefabProbe");
@@ -136,6 +173,11 @@ namespace
         }
 
         plResourceLock<plMeshResource> pMesh(pMeshComponent->GetMesh(), plResourceAcquireMode::AllowLoadingFallback);
+        if (pMesh.GetAcquireResult() != plResourceAcquireResult::Final)
+        {
+          result.m_RenderData.m_sFallbackReason = "mesh not loaded";
+          return result;
+        }
         const auto& subMeshes = pMesh->GetSubMeshes();
         const auto& meshMaterials = pMesh->GetMaterials();
 
@@ -156,7 +198,13 @@ namespace
             return CacheAndReturn();
           }
 
-          const plRenderData::Category category = plMaterialResource::GetRenderDataCategory(hMaterial);
+          bool bLoadingFallback = false;
+          const plRenderData::Category category = plMaterialResource::GetRenderDataCategory(hMaterial, &bLoadingFallback);
+          if (bLoadingFallback)
+          {
+            result.m_RenderData.m_sFallbackReason = "material not loaded";
+            return result;
+          }
           if (!IsAcceleratedVegetationCategory(category))
           {
             plStringBuilder sReason;
@@ -251,7 +299,49 @@ void plProcPlacementComponentManager::Deinitialize()
 
 void plProcPlacementComponentManager::FindTiles(const plWorldModule::UpdateContext& context)
 {
-  // Update resource data
+  // Resource events may originate on worker threads. Only the world update
+  // is allowed to inspect component contexts and retire their tiles.
+  plHashSet<plUInt64> changed;
+  {
+    PL_LOCK(m_ReloadMutex);
+    changed.Swap(m_ReloadedResources);
+  }
+  if (!changed.IsEmpty())
+  {
+    {
+      PL_LOCK(s_FlattenedPrefabMutex);
+      InvalidateRenderResources();
+    }
+    for (auto it = GetComponents(); it.IsValid(); it.Next())
+    {
+      if (!it->IsActive() || !it->m_hResource.IsValid())
+        continue;
+
+      bool bReload = changed.Contains(it->m_hResource.GetResourceIDHash());
+      for (const auto& output : it->m_OutputContexts)
+      {
+        if (bReload || output.m_pOutput == nullptr)
+          continue;
+        for (const auto& hPrefab : output.m_pOutput->m_ObjectsToPlace)
+        {
+          if (hPrefab.IsValid() && changed.Contains(hPrefab.GetResourceIDHash()))
+          {
+            bReload = true;
+            break;
+          }
+        }
+      }
+      if (bReload && !m_ComponentsToUpdate.Contains(it->GetHandle()))
+        m_ComponentsToUpdate.PushBack(it->GetHandle());
+    }
+
+    for (const auto& tile : m_ActiveTiles)
+    {
+      if (tile.IsValid() && tile.UsesRenderResource(changed) && !m_ComponentsToUpdate.Contains(tile.GetDesc().m_hComponent))
+        m_ComponentsToUpdate.PushBack(tile.GetDesc().m_hComponent);
+    }
+  }
+
   bool bAnyObjectsRemoved = false;
 
   for (auto& hComponent : m_ComponentsToUpdate)
@@ -560,19 +650,13 @@ void plProcPlacementComponentManager::PlaceObjects(const plWorldModule::UpdateCo
         if (auto pTile = outputContext.m_TileIndices.GetValue(uiTileKey))
         {
           const auto objectTransforms = task.m_pPlacementTask->GetOutputTransforms();
-          bool bPlacedAsRenderData = false;
+          bool bPlacementHandled = false;
 
           if (activeTile.GetOutput()->m_RenderMode == plProcPlacementRenderMode::Vegetation)
           {
             uiPlacedObjects = activeTile.PlaceVegetation(*GetWorld(), objectTransforms);
-            bPlacedAsRenderData = uiPlacedObjects > 0;
-
-            if (!bPlacedAsRenderData && activeTile.GetOutput()->m_ObjectsToPlace.IsEmpty())
-            {
-              // No vegetation module and no prefabs to fall back to: the tile stays empty.
-              plStats::SetStat("ProcGen/Vegetation/LastFallbackReason", "vegetation module unavailable");
-              bPlacedAsRenderData = true;
-            }
+            // PlaceVegetation has already handled missing or refused types individually.
+            bPlacementHandled = true;
           }
           else if (activeTile.GetOutput()->m_RenderMode == plProcPlacementRenderMode::GpuInstancedPrefab && cvar_ProcGenVegetationGpuInstancing && plGALDevice::GetDefaultDevice()->GetCapabilities().m_bSupportsIndirectDraw)
           {
@@ -582,7 +666,7 @@ void plProcPlacementComponentManager::PlaceObjects(const plWorldModule::UpdateCo
             bool bCanFlattenAllPrefabs = true;
             for (plUInt32 uiPrefabIndex = 0; uiPrefabIndex < activeTile.GetOutput()->m_ObjectsToPlace.GetCount(); ++uiPrefabIndex)
             {
-              const auto& flattenedPrefab = GetFlattenedPrefabData(activeTile.GetOutput()->m_ObjectsToPlace[uiPrefabIndex]);
+              auto flattenedPrefab = GetFlattenedPrefabData(activeTile.GetOutput()->m_ObjectsToPlace[uiPrefabIndex]);
               if (!flattenedPrefab.m_bValid)
               {
                 bCanFlattenAllPrefabs = false;
@@ -590,24 +674,21 @@ void plProcPlacementComponentManager::PlaceObjects(const plWorldModule::UpdateCo
                 break;
               }
 
-              flattenedPrefabs[uiPrefabIndex] = flattenedPrefab.m_RenderData;
+              flattenedPrefabs[uiPrefabIndex] = std::move(flattenedPrefab.m_RenderData);
             }
 
             if (bCanFlattenAllPrefabs)
             {
               uiPlacedObjects = activeTile.PlaceRenderData(objectTransforms, flattenedPrefabs);
-              bPlacedAsRenderData = uiPlacedObjects > 0;
+              bPlacementHandled = uiPlacedObjects > 0;
             }
           }
 
-          if (!bPlacedAsRenderData)
+          if (!bPlacementHandled)
           {
-            if (activeTile.GetOutput()->m_RenderMode == plProcPlacementRenderMode::GpuInstancedPrefab)
-            {
-              plStats::SetStat("ProcGen/Vegetation/FallbackSpawnedPrefabs", objectTransforms.GetCount());
-            }
-
             uiPlacedObjects = activeTile.PlaceObjects(*GetWorld(), objectTransforms);
+            if (activeTile.GetOutput()->m_RenderMode == plProcPlacementRenderMode::GpuInstancedPrefab)
+              plStats::SetStat("ProcGen/Vegetation/FallbackSpawnedPrefabs", uiPlacedObjects);
           }
 
           pTile->m_uiIndex = uiPlacedObjects > 0 ? uiTileIndex : EmptyTileIndex;
@@ -627,7 +708,7 @@ void plProcPlacementComponentManager::PlaceObjects(const plWorldModule::UpdateCo
       uiTotalNumPlacedObjects += uiPlacedObjects;
     }
 
-    if (uiTotalNumPlacedObjects >= (plUInt32)cvar_ProcGenProcessingMaxNewObjectsPerFrame)
+    if (uiTotalNumPlacedObjects >= static_cast<plUInt32>(plMath::Max(1, cvar_ProcGenProcessingMaxNewObjectsPerFrame.GetValue())))
     {
       break;
     }
@@ -833,23 +914,25 @@ void plProcPlacementComponentManager::OnResourceEvent(const plResourceEvent& res
   if (resourceEvent.m_Type != plResourceEvent::Type::ResourceContentUnloading || resourceEvent.m_pResource->GetReferenceCount() == 0)
     return;
 
-  if (auto pResource = plDynamicCast<const plProcGenGraphResource*>(resourceEvent.m_pResource))
-  {
-    plProcGenGraphResourceHandle hResource = pResource->GetResourceHandle();
+  const plResource* pResource = resourceEvent.m_pResource;
+  const bool bPrefab = plDynamicCast<const plPrefabResource*>(pResource) != nullptr;
+  const bool bGeometry = plDynamicCast<const plMeshResource*>(pResource) != nullptr || plDynamicCast<const plMaterialResource*>(pResource) != nullptr;
+  if (!bPrefab && !bGeometry && plDynamicCast<const plProcGenGraphResource*>(pResource) == nullptr)
+    return;
 
-    for (auto it = GetComponents(); it.IsValid(); it.Next())
-    {
-      if (it->m_hResource == hResource && !m_ComponentsToUpdate.Contains(it->GetHandle()))
-      {
-        m_ComponentsToUpdate.PushBack(it->GetHandle());
-      }
-    }
-  }
-  else if (plDynamicCast<const plPrefabResource*>(resourceEvent.m_pResource) != nullptr)
+  const plUInt64 uiResource = pResource->GetResourceIDHash();
+  if (bPrefab || bGeometry)
   {
     PL_LOCK(s_FlattenedPrefabMutex);
-    s_FlattenedPrefabCache.Clear();
+    ++s_uiPrefabGeneration;
+    if (bPrefab)
+      s_FlattenedPrefabCache.Remove(pResource->GetResourceID());
+    else if (!s_FlattenedPrefabCache.IsEmpty())
+      s_ChangedRenderResources.Insert(uiResource);
   }
+
+  PL_LOCK(m_ReloadMutex);
+  m_ReloadedResources.Insert(uiResource);
 }
 
 void plProcPlacementComponentManager::AddVisibleComponent(const plComponentHandle& hComponent, const plVec3& cameraPosition, const plVec3& cameraDirection) const
